@@ -22,6 +22,7 @@ li a:hover, li a:focus-visible { border-color: var(--accent); outline: 2px solid
 form { margin: 0 0 26px; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); } label { display: block; font-weight: 600; margin-bottom: 6px; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; } input { flex: 1 1 200px; min-width: 0; font: inherit; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: inherit; }
 button { font: inherit; font-weight: 700; padding: 11px 22px; border: 0; border-radius: 10px; background: #4338ca; color: #fff; cursor: pointer; } button:disabled { opacity: .6; }
+.link { padding: 0; background: none; color: var(--accent); font-weight: 400; text-decoration: underline; }
 #say { min-height: 1.5em; margin: 8px 0 0; } .ok { color: #047857; font-weight: 600; } .bad { color: #be123c; } @media (prefers-color-scheme: dark) { .ok { color: #6ee7b7; } .bad { color: #fda4af; } }
 small { color: var(--muted); }
 </style>
@@ -35,7 +36,7 @@ small { color: var(--muted); }
 <div class="row"><input id="pw" type="password" autocomplete="current-password" required><button>Unlock</button></div>
 <p id="say" role="status"></p>
 </form>
-<p id="done" class="ok" role="status" hidden>You are in. All apps are open on this device.</p>
+<p id="done" role="status" hidden><span id="hello" class="ok"></span> <button id="other" class="link" type="button">Use another login</button></p>
 <ul>
 <li><a href="../prepeaze-jee/"><b>JEE</b><span>Main and Advanced</span></a></li>
 <li><a href="../prepeaze-gate/"><b>GATE</b><span>All 30 papers</span></a></li>
@@ -47,35 +48,84 @@ small { color: var(--muted); }
 <small>Open it in Chrome, not in a private window. In an app, choose “Add to Home screen” to keep it on your phone.<br>Made by Bharat, Ananda, Muhsin and Shifana.</small>
 </main>
 <script>
-// The same key as in every app (app/lock): all of them are on this address, so unlocking here unlocks them all on this device.
+// The same login as in every app (app/lock): all of them are on this address, so logging in here opens them all on this device.
 "use strict";
+// One person's login, shared by the welcome page, the password page and sw.js (door.mjs puts it into each of them).
+// lock.json has one slot for each person. A password opens its own slot, and the slot gives the entry key, which opens data/list.bin.
+// This device keeps {slot, wrap}, so it still gets in when the entry key changes because somebody else was removed.
+const LOGIN = {
+  OLD: 'cf417dc41fd3f321',       // where devices of the time of one password for all keep their key; it opens the slot "old"
+  store: (mode, run) => new Promise((resolve, reject) => {
+    const open = indexedDB.open('prepeaze-lock', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('k');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const request = run(open.result.transaction('k', mode).objectStore('k'));
+      request.onsuccess = () => { open.result.close(); resolve(request.result); };
+      request.onerror = () => { open.result.close(); reject(request.error); };
+    };
+  }),
+  get: name => LOGIN.store('readonly', s => s.get(name)),
+  put: (name, value) => LOGIN.store('readwrite', s => s.put(value, name)),
+  drop: name => LOGIN.store('readwrite', s => s.delete(name)),
+  bytes: text => Uint8Array.from(atob(text), c => c.charCodeAt(0)),
+  async me() {
+    const me = await LOGIN.get('me'), old = me ? null : await LOGIN.get(LOGIN.OLD);
+    return me || (old ? { slot: 'old', wrap: old } : null);
+  },
+  async leave() { await LOGIN.drop('me'); await LOGIN.drop(LOGIN.OLD); },
+  /** {key, name} of this login, or null when its slot was taken away. */
+  async open(me, lock) {
+    const slot = lock.people.find(p => p.id === me.slot);
+    if (!slot) return null;
+    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: LOGIN.bytes(slot.iv) }, me.wrap, LOGIN.bytes(slot.data));
+    const { entry, name } = JSON.parse(new TextDecoder().decode(plain));
+    return { name, key: await crypto.subtle.importKey('raw', LOGIN.bytes(entry), 'AES-GCM', false, ['decrypt']) };
+  },
+  /** Typed password -> this device is logged in. Returns null when the password is wrong. */
+  async enter(typed, lock) {
+    const code = (typed.toLowerCase().match(/[a-z0-9]/g) || []).join('').replace(/(.{4})(?=.)/g, '$1-');
+    const slot = lock.people.find(p => p.salt && p.id === code.slice(0, 4));
+    if (!slot) return null;
+    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveKey']);
+    const wrap = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: LOGIN.bytes(slot.salt), iterations: lock.iterations }, base,
+      { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+    const me = { slot: slot.id, wrap };
+    try {
+      const opened = await LOGIN.open(me, lock);
+      await LOGIN.put('me', me); await LOGIN.drop(LOGIN.OLD);
+      return opened;
+    } catch (err) {
+      if (err && err.name === 'OperationError') return null;
+      throw err;
+    }
+  },
+};
+
 (async () => {
-  const $ = id => document.getElementById(id), bytes = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
-  const store = (mode, run) => new Promise((ok, no) => {
-    const o = indexedDB.open("prepeaze-lock", 1);
-    o.onupgradeneeded = () => o.result.createObjectStore("k"); o.onerror = () => no(o.error);
-    o.onsuccess = () => { const r = run(o.result.transaction("k", mode).objectStore("k")); r.onsuccess = () => { o.result.close(); ok(r.result); }; r.onerror = () => no(r.error); };
-  });
+  const $ = id => document.getElementById(id), button = document.querySelector("#unlock button"), say = (text, bad) => { $("say").className = bad ? "bad" : ""; $("say").textContent = text; };
   const invited = new URLSearchParams(location.hash.slice(1)).get("join");
   if (invited) history.replaceState(null, "", location.pathname);      // the password does not stay in the address bar
-  const open = () => { $("unlock").hidden = true; $("done").hidden = false; };
+  const open = who => { $("unlock").hidden = true; $("done").hidden = false; $("hello").textContent = `You are in${who.name ? ", " + who.name : ""}. All apps are open on this device.`; };
+  const ask = text => { $("done").hidden = true; $("unlock").hidden = false; button.disabled = false; say(text || "", !!text); };
   try {
-    const lock = await (await fetch("lock.json", { cache: "no-store" })).json();
-    if (await store("readonly", s => s.get(lock.id))) return open();
-    const unlock = async word => {
-      const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(word.trim().toLowerCase()), "PBKDF2", false, ["deriveKey"]);
-      const wrap = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: bytes(lock.salt), iterations: lock.iterations }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
-      const raw = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(lock.iv) }, wrap, bytes(lock.key));
-      const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
-      await store("readwrite", s => s.put(key, lock.id)); open();
-    };
-    $("unlock").hidden = false;
+    const lock = await (await fetch("lock.json", { cache: "no-store" })).json(), me = await LOGIN.me();
     $("unlock").onsubmit = async e => {
-      e.preventDefault(); const b = document.querySelector("button"); b.disabled = true; $("say").className = ""; $("say").textContent = "Checking…";
-      try { await unlock($("pw").value); } catch (x) { $("say").className = "bad"; $("say").textContent = "That password is not right."; b.disabled = false; }
+      e.preventDefault(); button.disabled = true; say("Checking…");
+      const who = await LOGIN.enter($("pw").value, lock).catch(() => null);
+      if (who) { $("pw").value = ""; open(who); } else ask("That password is not right.");
     };
-    if (invited) { $("say").textContent = "Opening your invitation…"; try { await unlock(invited); } catch (x) { $("say").className = "bad"; $("say").textContent = "This invitation is no longer valid. Ask for a new one."; } }
-  } catch (x) { $("unlock").hidden = false; $("say").className = "bad"; $("say").textContent = "This browser cannot unlock the apps. Use Chrome or Safari, and not a private window."; }
+    $("other").onclick = async () => { await LOGIN.leave(); ask(); $("pw").focus(); };
+    if (invited) {
+      $("unlock").hidden = false; say("Opening your invitation…");
+      const who = await LOGIN.enter(invited, lock);
+      if (who) return open(who);
+    }
+    const known = me && await LOGIN.open(me, lock);
+    if (known) return open(known);
+    if (me) await LOGIN.leave();
+    ask(invited ? "This invitation is no longer valid. Ask for a new one." : me ? "This login has been turned off. Ask for a new one." : "");
+  } catch (x) { ask("This browser cannot unlock the apps. Use Chrome or Safari, and not a private window."); }
 })();
 </script>
 </body>

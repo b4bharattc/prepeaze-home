@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<title>PrepEaze</title>
+<meta property="og:title" content="PrepEaze">
+<meta property="og:description" content="Practice for JEE, GATE, NEET, SSC and Banking">
+<link rel="icon" href="icon-192.png">
+<style>
+:root { --bg: #f8fafc; --card: #fff; --fg: #0f172a; --muted: #475569; --line: #e2e8f0; --accent: #4338ca; }
+@media (prefers-color-scheme: dark) { :root { --bg: #0f141c; --card: #19202b; --fg: #f1f5f9; --muted: #a3afc0; --line: #2c3646; --accent: #a5b4fc; } }
+* { box-sizing: border-box; }
+body { margin: 0; font: 16px/1.55 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; background: var(--bg); color: var(--fg); }
+main { max-width: 760px; margin: 0 auto; padding: 44px 18px 60px; }
+h1 { font-size: 2rem; margin: 0 0 4px; letter-spacing: -.01em; } p { color: var(--muted); margin: 0 0 20px; }
+ul { list-style: none; margin: 0 0 26px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+li a { display: block; height: 100%; padding: 16px 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: inherit; text-decoration: none; }
+li a:hover, li a:focus-visible { border-color: var(--accent); outline: 2px solid var(--accent); outline-offset: 1px; } li b { display: block; font-size: 1.1rem; } li span { color: var(--muted); font-size: .9rem; }
+form { margin: 0 0 26px; padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); } label { display: block; font-weight: 600; margin-bottom: 6px; }
+.row { display: flex; gap: 10px; flex-wrap: wrap; } input { flex: 1 1 200px; min-width: 0; font: inherit; padding: 11px 13px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); color: inherit; }
+button { font: inherit; font-weight: 700; padding: 11px 22px; border: 0; border-radius: 10px; background: #4338ca; color: #fff; cursor: pointer; } button:disabled { opacity: .6; }
+#say { min-height: 1.5em; margin: 8px 0 0; } .ok { color: #047857; font-weight: 600; } .bad { color: #be123c; } @media (prefers-color-scheme: dark) { .ok { color: #6ee7b7; } .bad { color: #fda4af; } }
+small { color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+<h1>PrepEaze</h1>
+<p>Past papers, mock tests and your own study plan. Choose your exam.</p>
+<form id="unlock" hidden>
+<label for="pw">Password</label>
+<div class="row"><input id="pw" type="password" autocomplete="current-password" required><button>Unlock</button></div>
+<p id="say" role="status"></p>
+</form>
+<p id="done" class="ok" role="status" hidden>You are in. All apps are open on this device.</p>
+<ul>
+<li><a href="../prepeaze-jee/"><b>JEE</b><span>Main and Advanced</span></a></li>
+<li><a href="../prepeaze-gate/"><b>GATE</b><span>All 30 papers</span></a></li>
+<li><a href="../prepeaze-neet-ug/"><b>NEET UG</b><span>Physics, Chemistry, Biology</span></a></li>
+<li><a href="../prepeaze-neet/"><b>NEET PG</b><span>NEET PG and INI-CET</span></a></li>
+<li><a href="../prepeaze-ssc/"><b>SSC</b><span>CGL and CHSL</span></a></li>
+<li><a href="../prepeaze-bank/"><b>Banking</b><span>PO, Clerk and RRB</span></a></li>
+</ul>
+<small>Open it in Chrome, not in a private window. In an app, choose “Add to Home screen” to keep it on your phone.<br>Made by Bharat, Ananda, Muhsin and Shifana.</small>
+</main>
+<script>
+// The same key as in every app (app/lock): all of them are on this address, so unlocking here unlocks them all on this device.
+"use strict";
+(async () => {
+  const $ = id => document.getElementById(id), bytes = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
+  const store = (mode, run) => new Promise((ok, no) => {
+    const o = indexedDB.open("prepeaze-lock", 1);
+    o.onupgradeneeded = () => o.result.createObjectStore("k"); o.onerror = () => no(o.error);
+    o.onsuccess = () => { const r = run(o.result.transaction("k", mode).objectStore("k")); r.onsuccess = () => { o.result.close(); ok(r.result); }; r.onerror = () => no(r.error); };
+  });
+  const invited = new URLSearchParams(location.hash.slice(1)).get("join");
+  if (invited) history.replaceState(null, "", location.pathname);      // the password does not stay in the address bar
+  const open = () => { $("unlock").hidden = true; $("done").hidden = false; };
+  try {
+    const lock = await (await fetch("lock.json", { cache: "no-store" })).json();
+    if (await store("readonly", s => s.get(lock.id))) return open();
+    const unlock = async word => {
+      const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(word.trim().toLowerCase()), "PBKDF2", false, ["deriveKey"]);
+      const wrap = await crypto.subtle.deriveKey({ name: "PBKDF2", hash: "SHA-256", salt: bytes(lock.salt), iterations: lock.iterations }, base, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+      const raw = await crypto.subtle.decrypt({ name: "AES-GCM", iv: bytes(lock.iv) }, wrap, bytes(lock.key));
+      const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+      await store("readwrite", s => s.put(key, lock.id)); open();
+    };
+    $("unlock").hidden = false;
+    $("unlock").onsubmit = async e => {
+      e.preventDefault(); const b = document.querySelector("button"); b.disabled = true; $("say").className = ""; $("say").textContent = "Checking…";
+      try { await unlock($("pw").value); } catch (x) { $("say").className = "bad"; $("say").textContent = "That password is not right."; b.disabled = false; }
+    };
+    if (invited) { $("say").textContent = "Opening your invitation…"; try { await unlock(invited); } catch (x) { $("say").className = "bad"; $("say").textContent = "This invitation is no longer valid. Ask for a new one."; } }
+  } catch (x) { $("unlock").hidden = false; $("say").className = "bad"; $("say").textContent = "This browser cannot unlock the apps. Use Chrome or Safari, and not a private window."; }
+})();
+</script>
+</body>
+</html>

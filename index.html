@@ -7,7 +7,7 @@
 <meta name="referrer" content="no-referrer">
 <title>PrepEaze</title>
 <meta property="og:title" content="PrepEaze">
-<meta property="og:description" content="Practice for JEE, GATE, NEET, SSC and Banking">
+<meta property="og:description" content="Practice for JEE, GATE, NEET, SSC, Banking and UPSC">
 <link rel="icon" href="icon-192.png">
 <style>
 :root { --bg: #f8fafc; --card: #fff; --fg: #0f172a; --muted: #475569; --line: #e2e8f0; --accent: #4338ca; }
@@ -44,64 +44,14 @@ small { color: var(--muted); }
 <li><a href="../prepeaze-neet/"><b>NEET PG</b><span>NEET PG and INI-CET</span></a></li>
 <li><a href="../prepeaze-ssc/"><b>SSC</b><span>CGL and CHSL</span></a></li>
 <li><a href="../prepeaze-bank/"><b>Banking</b><span>PO, Clerk and RRB</span></a></li>
+<li><a href="../prepeaze-upsc/"><b>UPSC</b><span>Civil Services Prelims</span></a></li>
 </ul>
 <small>Open it in Chrome, not in a private window. In an app, choose “Add to Home screen” to keep it on your phone.<br>Made by Bharat, Ananda, Muhsin and Shifana.</small>
 </main>
 <script>
 // The same login as in every app (app/lock): all of them are on this address, so logging in here opens them all on this device.
 "use strict";
-// One person's login, shared by the welcome page, the password page and sw.js (door.mjs puts it into each of them).
-// lock.json has one slot for each person. A password opens its own slot, and the slot gives the entry key, which opens data/list.bin.
-// This device keeps {slot, wrap}, so it still gets in when the entry key changes because somebody else was removed.
-const LOGIN = {
-  OLD: 'cf417dc41fd3f321',       // where devices of the time of one password for all keep their key; it opens the slot "old"
-  store: (mode, run) => new Promise((resolve, reject) => {
-    const open = indexedDB.open('prepeaze-lock', 1);
-    open.onupgradeneeded = () => open.result.createObjectStore('k');
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const request = run(open.result.transaction('k', mode).objectStore('k'));
-      request.onsuccess = () => { open.result.close(); resolve(request.result); };
-      request.onerror = () => { open.result.close(); reject(request.error); };
-    };
-  }),
-  get: name => LOGIN.store('readonly', s => s.get(name)),
-  put: (name, value) => LOGIN.store('readwrite', s => s.put(value, name)),
-  drop: name => LOGIN.store('readwrite', s => s.delete(name)),
-  bytes: text => Uint8Array.from(atob(text), c => c.charCodeAt(0)),
-  async me() {
-    const me = await LOGIN.get('me'), old = me ? null : await LOGIN.get(LOGIN.OLD);
-    return me || (old ? { slot: 'old', wrap: old } : null);
-  },
-  async leave() { await LOGIN.drop('me'); await LOGIN.drop(LOGIN.OLD); },
-  /** {key, name} of this login, or null when its slot was taken away. */
-  async open(me, lock) {
-    const slot = lock.people.find(p => p.id === me.slot);
-    if (!slot) return null;
-    const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: LOGIN.bytes(slot.iv) }, me.wrap, LOGIN.bytes(slot.data));
-    const { entry, name } = JSON.parse(new TextDecoder().decode(plain));
-    return { name, key: await crypto.subtle.importKey('raw', LOGIN.bytes(entry), 'AES-GCM', false, ['decrypt']) };
-  },
-  /** Typed password -> this device is logged in. Returns null when the password is wrong. */
-  async enter(typed, lock) {
-    const code = (typed.toLowerCase().match(/[a-z0-9]/g) || []).join('').replace(/(.{4})(?=.)/g, '$1-');
-    const slot = lock.people.find(p => p.salt && p.id === code.slice(0, 4));
-    if (!slot) return null;
-    const base = await crypto.subtle.importKey('raw', new TextEncoder().encode(code), 'PBKDF2', false, ['deriveKey']);
-    const wrap = await crypto.subtle.deriveKey({ name: 'PBKDF2', hash: 'SHA-256', salt: LOGIN.bytes(slot.salt), iterations: lock.iterations }, base,
-      { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
-    const me = { slot: slot.id, wrap };
-    try {
-      const opened = await LOGIN.open(me, lock);
-      await LOGIN.put('me', me); await LOGIN.drop(LOGIN.OLD);
-      return opened;
-    } catch (err) {
-      if (err && err.name === 'OperationError') return null;
-      throw err;
-    }
-  },
-};
-
+/*@LOGIN@*/
 (async () => {
   const $ = id => document.getElementById(id), button = document.querySelector("#unlock button"), say = (text, bad) => { $("say").className = bad ? "bad" : ""; $("say").textContent = text; };
   const invited = new URLSearchParams(location.hash.slice(1)).get("join");
